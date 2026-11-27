@@ -1,18 +1,42 @@
 import {NextRequest,NextResponse} from "next/server"
 import {adminRequest} from "@/lib/supabase-admin"
 import {uploadImage,categories} from "@/lib/treksor-articles"
+import {starter,discover,resolvePhoto,downloadPhoto} from "@/lib/editorial-photos"
 const fail=(error:string,status=400)=>NextResponse.json({error},{status})
 export async function GET(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
  const pillar=req.nextUrl.searchParams.get("pillar")
  if(!categories.includes(pillar as any))return fail("Invalid pillar")
- const r=await a.request("article_photo_library?pillar=eq."+pillar+"&used_at=is.null&order=created_at.desc&limit=4")
- if(!r.ok)return fail("Unable to load photographs",502)
- return NextResponse.json({data:(await r.json()).map((p:any)=>({...p,image_url:a.url+"/storage/v1/object/public/article-images/"+encodeURIComponent(p.image_path)}))})
+ const [r,h,external]=await Promise.all([a.request("article_photo_library?select=*&order=created_at.desc"),a.request("article_image_candidates?select=source_url"),discover(pillar!)])
+ if(!r.ok||!h.ok)return fail("Unable to load photo history",502)
+ const rows=await r.json(),history=await h.json()
+ const known=new Set([...rows,...history].map((p:any)=>p.source_url))
+ const local=rows.filter((p:any)=>p.pillar===pillar&&!p.used_at).map((p:any)=>({...p,image_url:a.url+"/storage/v1/object/public/article-images/"+encodeURIComponent(p.image_path),remote:false}))
+ const day=Math.floor(Date.now()/86400000),base=starter(pillar!),rotated=[...base.slice(day%base.length),...base.slice(0,day%base.length)]
+ const seen=new Set<string>()
+ const fresh=[...rotated,...external].filter(p=>!known.has(p.source_url)&&!seen.has(p.source_url)&&!!seen.add(p.source_url))
+ const data=[...local,...fresh.slice(0,Math.max(6-local.length,0)),...external.filter(p=>!known.has(p.source_url)&&!fresh.slice(0,Math.max(6-local.length,0)).some(x=>x.source_url===p.source_url)).slice(0,3)].slice(0,12)
+ return NextResponse.json({data,notice:data.length<6?"Fewer than six unused licensed candidates available. No duplicates substituted.":null})
 }
 export async function POST(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
  const f=await req.formData().catch(()=>null);if(!f)return fail("Invalid form")
+ const remote=f.get("remote_id")
+ if(remote){
+  const pillar=f.get("pillar")
+  if(typeof pillar!=="string"||!categories.includes(pillar as any)||typeof remote!=="string"||f.get("verified")!=="yes")return fail("Review the original and confirm visual and license compliance")
+  const p=await resolvePhoto(pillar,remote);if(!p)return fail("Photo no longer available",409)
+  const check=await a.request("article_photo_library?source_url=eq."+encodeURIComponent(p.source_url)+"&select=id,pillar,used_at")
+  if(!check.ok)return fail("Unable to check photo history",502)
+  const existing=(await check.json())[0]
+  if(existing)return existing.pillar===pillar&&!existing.used_at?NextResponse.json({id:existing.id}):fail("Photo already used",409)
+  const history=await a.request("article_image_candidates?source_url=eq."+encodeURIComponent(p.source_url)+"&select=id")
+  if(!history.ok||(await history.json()).length)return fail("Photo already in review history",409)
+  let file:File;try{file=await downloadPhoto(p)}catch{return fail("Original photograph unavailable; select another",502)}
+  const img=await uploadImage(a,file);if(!img.path||img.error)return fail(img.error||"Image upload failed")
+  const saved=await a.request("article_photo_library",{method:"POST",headers:{"Content-Type":"application/json",Prefer:"return=representation"},body:JSON.stringify({pillar,source_url:p.source_url,license_url:p.license_url,photographer:p.photographer,image_path:img.path})})
+  return saved.ok?NextResponse.json({id:(await saved.json())[0].id}):fail("Could not reserve photograph",409)
+ }
  const pillar=f.get("pillar"),source_url=f.get("source_url"),license_url=f.get("license_url"),photographer=f.get("photographer")
  const https=(v:unknown)=>{try{return typeof v==="string"&&v.length<2048&&new URL(v).protocol==="https:"}catch{return false}}
  if(!categories.includes(pillar as any)||!https(source_url)||!https(license_url)||typeof photographer!=="string"||!photographer.trim()||photographer.length>200||f.get("verified")!=="yes")return fail("Verify real, faceless photography and commercial license first")
