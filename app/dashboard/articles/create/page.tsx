@@ -4,7 +4,7 @@ import { PublicationFields } from "@/components/publication-fields"
 import { publicationAction, publicationDay } from "@/lib/publication"
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -29,6 +29,8 @@ export default function CreateArticlePage() {
   const [photoError,setPhotoError]=useState("")
   const [photoLoading,setPhotoLoading]=useState(false)
   const [revision,setRevision]=useState(0)
+  const seen=useRef<Record<string,string[]>>({})
+  const variant=useRef<Record<string,number>>({})
   const [adding,setAdding]=useState(false)
   const [image, setImage] = useState<File | null>(null)
   const [date, setDate] = useState<string>(publicationDay());
@@ -44,7 +46,7 @@ export default function CreateArticlePage() {
     if(!category)return
     const controller=new AbortController()
     setPhotoLoading(true)
-    fetch("/api/article-photo-library?pillar="+encodeURIComponent(category),{signal:controller.signal})
+    fetch("/api/article-photo-library?"+new URLSearchParams({pillar:category,variant:String(variant.current[category]||0),exclude:(seen.current[category]||[]).slice(-160).join(",")}),{signal:controller.signal,cache:"no-store"})
       .then(async r=>{if(!r.ok)throw Error("Could not load suggestions");return r.json()})
       .then(d=>{if(!controller.signal.aborted){setPhotos(d.data||[]);setNotice(d.notice||"")}})
       .catch(()=>{if(!controller.signal.aborted)setPhotoError("Could not load suggestions. Try refreshing.")})
@@ -92,7 +94,7 @@ export default function CreateArticlePage() {
         let id=photo
         if(selected.remote){
           if(!verified)throw Error("Confirm the original photo is real, faceless and licensed before saving")
-          const f=new FormData();f.set("remote_id",photo);f.set("pillar",category);f.set("verified","yes")
+          const f=new FormData();f.set("remote_id",photo);f.set("pillar",category);f.set("verified","yes");f.set("variant",String(variant.current[category]||0))
           const imported=await fetch("/api/article-photo-library",{method:"POST",body:f})
           const d=await imported.json()
           if(!imported.ok)throw Error(d.error||"Photo import failed")
@@ -161,7 +163,7 @@ export default function CreateArticlePage() {
           {photoError&&<p role="alert">{photoError}</p>}
           {category&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No unused photographs available for {category}. Refresh to retry.</p>}
           {notice&&<p className="text-sm text-muted-foreground">{notice}</p>}
-          <Button type="button" variant="outline" onClick={()=>setRevision(v=>v+1)} disabled={photoLoading}>Refresh suggestions</Button>
+          <Button type="button" variant="outline" onClick={()=>{seen.current[category]=[...new Set([...(seen.current[category]||[]),...photos.map(p=>p.id)])];variant.current[category]=(variant.current[category]||0)+1;setRevision(v=>v+1)}} disabled={photoLoading||isLoading}>{photoLoading?"Searching…":"Refresh · New variations"}</Button>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {photos.map(p=><div key={p.id} className={"overflow-hidden rounded-lg border "+(photo===p.id?"border-[#D7B877] ring-2 ring-[#D7B877]":"border-white/10")}>
               <button type="button" className="block w-full text-left" aria-pressed={photo===p.id} onClick={()=>{setPhoto(p.id);setImage(null);setVerified(false)}}>
