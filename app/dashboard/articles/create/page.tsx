@@ -16,14 +16,16 @@ import { useToast } from "@/hooks/use-toast"
 import { ArrowLeft } from "lucide-react"
 import { RichTextEditor } from "@/components/rich-text-editor"
 
-type Photo = {id:string;image_url:string;source_url:string;license_url:string;photographer:string}
+type Photo = {id:string;image_url:string;source_url:string;license_url:string;photographer:string;provider?:string;remote?:boolean}
 export default function CreateArticlePage() {
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
-  const [category, setCategory] = useState("")
+  const [category, setCategory] = useState("Body")
   const [body, setBody] = useState("")
   const [photos,setPhotos]=useState<Photo[]>([])
   const [photo,setPhoto]=useState("")
+  const [verified,setVerified]=useState(false)
+  const [notice,setNotice]=useState("")
   const [photoError,setPhotoError]=useState("")
   const [photoLoading,setPhotoLoading]=useState(false)
   const [revision,setRevision]=useState(0)
@@ -38,13 +40,13 @@ export default function CreateArticlePage() {
   const categories = ["Body", "Mind", "Balance", "Purpose"]
 
   useEffect(()=>{
-    setPhoto("");setPhotos([]);setPhotoError("")
+    setPhoto("");setVerified(false);setPhotos([]);setPhotoError("");setNotice("")
     if(!category)return
     const controller=new AbortController()
     setPhotoLoading(true)
     fetch("/api/article-photo-library?pillar="+encodeURIComponent(category),{signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Could not load suggestions");return r.json()})
-      .then(d=>{if(!controller.signal.aborted)setPhotos(d.data||[])})
+      .then(d=>{if(!controller.signal.aborted){setPhotos(d.data||[]);setNotice(d.notice||"")}})
       .catch(()=>{if(!controller.signal.aborted)setPhotoError("Could not load suggestions. Try refreshing.")})
       .finally(()=>{if(!controller.signal.aborted)setPhotoLoading(false)})
     return()=>controller.abort()
@@ -84,7 +86,20 @@ export default function CreateArticlePage() {
       }
       formData.append("body", body)
       formData.append("status", status)
-      if(photo) formData.append("photo_id",photo)
+      if(photo){
+        const selected=photos.find(p=>p.id===photo)
+        if(!selected)throw Error("Select a current photograph")
+        let id=photo
+        if(selected.remote){
+          if(!verified)throw Error("Confirm the original photo is real, faceless and licensed before saving")
+          const f=new FormData();f.set("remote_id",photo);f.set("pillar",category);f.set("verified","yes")
+          const imported=await fetch("/api/article-photo-library",{method:"POST",body:f})
+          const d=await imported.json()
+          if(!imported.ok)throw Error(d.error||"Photo import failed")
+          id=d.id
+        }
+        formData.append("photo_id",id)
+      }
       if (image && !photo) {
         formData.append("image", image)
       }
@@ -107,14 +122,14 @@ export default function CreateArticlePage() {
       } else {
         toast({
           title: "Error",
-          description: "Failed to create article",
+          description: (await response.json().catch(()=>({}))).error || "Failed to create article",
           variant: "destructive",
         })
       }
     } catch (error) {
       toast({
         title: "Error",
-        description: "Something went wrong",
+        description: error instanceof Error?error.message:"Something went wrong",
         variant: "destructive",
       })
     } finally {
@@ -138,22 +153,25 @@ export default function CreateArticlePage() {
       <Card>
         <CardHeader>
           <CardTitle>Image suggestions</CardTitle>
-          <p className="text-sm text-muted-foreground">Real photography · No faces · Verified commercial license · Unused library</p>
+          <p className="text-sm text-muted-foreground">Pexels + Openverse · Faceless editorial photography · Free commercial licenses · Review original before use</p>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap gap-2">{categories.map(p=><Button key={p} type="button" variant={category===p?"default":"outline"} onClick={()=>setCategory(p)}>{p}</Button>)}</div>
           {photoLoading&&category&&<p>Loading photographs…</p>}
           {photoError&&<p role="alert">{photoError}</p>}
-          {category&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No unused verified photographs yet for {category}.</p>}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {category&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No unused photographs available for {category}. Refresh to retry.</p>}
+          {notice&&<p className="text-sm text-muted-foreground">{notice}</p>}
+          <Button type="button" variant="outline" onClick={()=>setRevision(v=>v+1)} disabled={photoLoading}>Refresh suggestions</Button>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {photos.map(p=><div key={p.id} className={"overflow-hidden rounded-lg border "+(photo===p.id?"border-[#D7B877] ring-2 ring-[#D7B877]":"border-white/10")}>
-              <button type="button" className="block w-full text-left" aria-pressed={photo===p.id} onClick={()=>{setPhoto(p.id);setImage(null)}}>
-                <img src={p.image_url} alt={"Editorial photograph by "+p.photographer} className="aspect-video w-full object-cover"/>
-                <span className="block p-2 text-sm">{photo===p.id?"Selected":"Select image"} · {p.photographer}</span>
+              <button type="button" className="block w-full text-left" aria-pressed={photo===p.id} onClick={()=>{setPhoto(p.id);setImage(null);setVerified(false)}}>
+                <img src={p.image_url} alt={"Editorial photograph by "+p.photographer} className="aspect-video w-full object-cover" loading="lazy" referrerPolicy="no-referrer"/>
+                <span className="block p-2 text-sm">{photo===p.id?"Selected":"Select image"} · {p.photographer} {p.provider&&" · "+p.provider}</span>
               </button>
               <div className="flex gap-3 px-2 pb-2 text-xs"><a href={p.source_url} target="_blank" rel="noreferrer">Source</a><a href={p.license_url} target="_blank" rel="noreferrer">License</a></div>
             </div>)}
           </div>
+          {photos.find(p=>p.id===photo)?.remote&&<label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>I reviewed the original: real photograph, no visible face or logos, dark editorial style, commercial use permitted.</label>}
           {category&&<details><summary className="cursor-pointer text-sm text-[#D7B877]">Add a verified photograph to {category}</summary>
           <form onSubmit={addPhoto} className="mt-3 grid gap-3">
             <Input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-label="Photograph"/>
@@ -224,7 +242,7 @@ export default function CreateArticlePage() {
             </div>
 
             <div className="flex space-x-4 pt-4">
-              <Button type="submit" disabled={isLoading}>
+              <Button type="submit" disabled={isLoading||!!photos.find(p=>p.id===photo)?.remote&&!verified}>
                 {isLoading ? "Creating..." : publicationAction(status, date)}
               </Button>
               <Button type="button" variant="outline" onClick={() => router.back()}>
