@@ -4,7 +4,7 @@ import { PublicationFields } from "@/components/publication-fields"
 import { publicationAction, publicationDay } from "@/lib/publication"
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,11 +16,18 @@ import { useToast } from "@/hooks/use-toast"
 import { ArrowLeft } from "lucide-react"
 import { RichTextEditor } from "@/components/rich-text-editor"
 
+type Photo = {id:string;image_url:string;source_url:string;license_url:string;photographer:string}
 export default function CreateArticlePage() {
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [category, setCategory] = useState("")
   const [body, setBody] = useState("")
+  const [photos,setPhotos]=useState<Photo[]>([])
+  const [photo,setPhoto]=useState("")
+  const [photoError,setPhotoError]=useState("")
+  const [photoLoading,setPhotoLoading]=useState(false)
+  const [revision,setRevision]=useState(0)
+  const [adding,setAdding]=useState(false)
   const [image, setImage] = useState<File | null>(null)
   const [date, setDate] = useState<string>(publicationDay());
   const [isLoading, setIsLoading] = useState(false)
@@ -30,9 +37,34 @@ export default function CreateArticlePage() {
 
   const categories = ["Body", "Mind", "Balance", "Purpose"]
 
+  useEffect(()=>{
+    setPhoto("");setPhotos([]);setPhotoError("")
+    if(!category)return
+    const controller=new AbortController()
+    setPhotoLoading(true)
+    fetch("/api/article-photo-library?pillar="+encodeURIComponent(category),{signal:controller.signal})
+      .then(async r=>{if(!r.ok)throw Error("Could not load suggestions");return r.json()})
+      .then(d=>{if(!controller.signal.aborted)setPhotos(d.data||[])})
+      .catch(()=>{if(!controller.signal.aborted)setPhotoError("Could not load suggestions. Try refreshing.")})
+      .finally(()=>{if(!controller.signal.aborted)setPhotoLoading(false)})
+    return()=>controller.abort()
+  },[category,revision])
+
+  const addPhoto=async(e:React.FormEvent<HTMLFormElement>)=>{
+    e.preventDefault()
+    setAdding(true);setPhotoError("")
+    const f=new FormData(e.currentTarget);f.set("pillar",category)
+    try{
+      const r=await fetch("/api/article-photo-library",{method:"POST",body:f})
+      if(!r.ok)throw Error((await r.json()).error||"Upload failed")
+      setRevision(v=>v+1)
+      toast({title:"Photo added to suggestions"})
+    }catch(e){setPhotoError(e instanceof Error?e.message:"Upload failed")}
+    finally{setAdding(false)}
+  }
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      setImage(e.target.files[0])
+      setImage(e.target.files[0]);setPhoto("")
     }
   }
 
@@ -52,7 +84,8 @@ export default function CreateArticlePage() {
       }
       formData.append("body", body)
       formData.append("status", status)
-      if (image) {
+      if(photo) formData.append("photo_id",photo)
+      if (image && !photo) {
         formData.append("image", image)
       }
 
@@ -104,6 +137,36 @@ export default function CreateArticlePage() {
 
       <Card>
         <CardHeader>
+          <CardTitle>Image suggestions</CardTitle>
+          <p className="text-sm text-muted-foreground">Real photography · No faces · Verified commercial license · Unused library</p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-2">{categories.map(p=><Button key={p} type="button" variant={category===p?"default":"outline"} onClick={()=>setCategory(p)}>{p}</Button>)}</div>
+          {photoLoading&&category&&<p>Loading photographs…</p>}
+          {photoError&&<p role="alert">{photoError}</p>}
+          {category&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No unused verified photographs yet for {category}.</p>}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {photos.map(p=><div key={p.id} className={"overflow-hidden rounded-lg border "+(photo===p.id?"border-[#D7B877] ring-2 ring-[#D7B877]":"border-white/10")}>
+              <button type="button" className="block w-full text-left" aria-pressed={photo===p.id} onClick={()=>{setPhoto(p.id);setImage(null)}}>
+                <img src={p.image_url} alt={"Editorial photograph by "+p.photographer} className="aspect-video w-full object-cover"/>
+                <span className="block p-2 text-sm">{photo===p.id?"Selected":"Select image"} · {p.photographer}</span>
+              </button>
+              <div className="flex gap-3 px-2 pb-2 text-xs"><a href={p.source_url} target="_blank" rel="noreferrer">Source</a><a href={p.license_url} target="_blank" rel="noreferrer">License</a></div>
+            </div>)}
+          </div>
+          {category&&<details><summary className="cursor-pointer text-sm text-[#D7B877]">Add a verified photograph to {category}</summary>
+          <form onSubmit={addPhoto} className="mt-3 grid gap-3">
+            <Input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-label="Photograph"/>
+            <Input name="source_url" type="url" placeholder="Original source URL" required/>
+            <Input name="photographer" placeholder="Photographer" required/>
+            <Input name="license_url" type="url" placeholder="Commercial license URL" required/>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="verified" value="yes" required/>I verified this is real, dark, faceless photography with commercial use rights and no prior Treksor publication.</label>
+            <Button type="submit" disabled={adding}>{adding?"Uploading…":"Add suggestion"}</Button>
+          </form></details>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
           <CardTitle>Article Details</CardTitle>
         </CardHeader>
         <CardContent>
@@ -148,8 +211,9 @@ export default function CreateArticlePage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="image">Image</Label>
-              <Input id="image" type="file" accept="image/*" onChange={handleImageChange} required />
+              <Label htmlFor="image">Image (manual upload or select above)</Label>
+              {photo&&<p className="text-sm text-[#D7B877]">Library image selected</p>}
+              <Input id="image" type="file" accept="image/*" onChange={handleImageChange} required={!photo&&!image} />
             </div>
 
             <PublicationFields status={status} date={date} onStatus={setStatus} onDate={setDate} />
