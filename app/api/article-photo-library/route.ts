@@ -7,7 +7,9 @@ export async function GET(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
  const pillar=req.nextUrl.searchParams.get("pillar")
  if(!categories.includes(pillar as any))return fail("Invalid pillar")
- const [r,h,external]=await Promise.all([a.request("article_photo_library?select=*&order=created_at.desc"),a.request("article_image_candidates?select=source_url"),discover(pillar!)])
+ const variant=Math.max(0,Math.min(9999,Math.floor(Number(req.nextUrl.searchParams.get("variant"))||0)))
+ const excluded=new Set((req.nextUrl.searchParams.get("exclude")||"").split(",").slice(0,160))
+ const [r,h,external]=await Promise.all([a.request("article_photo_library?select=*&order=created_at.desc"),a.request("article_image_candidates?select=source_url"),discover(pillar!,variant)])
  if(!r.ok||!h.ok)return fail("Unable to load photo history",502)
  const rows=await r.json(),history=await h.json()
  const known=new Set([...rows,...history].map((p:any)=>p.source_url))
@@ -15,8 +17,10 @@ export async function GET(req:NextRequest){
  const day=Math.floor(Date.now()/86400000),base=starter(pillar!),rotated=[...base.slice(day%base.length),...base.slice(0,day%base.length)]
  const seen=new Set<string>()
  const fresh=[...rotated,...external].filter(p=>!known.has(p.source_url)&&!seen.has(p.source_url)&&!!seen.add(p.source_url))
- const data=[...local,...fresh.slice(0,Math.max(6-local.length,0)),...external.filter(p=>!known.has(p.source_url)&&!fresh.slice(0,Math.max(6-local.length,0)).some(x=>x.source_url===p.source_url)).slice(0,3)].slice(0,12)
- return NextResponse.json({data,notice:data.length<6?"Fewer than six unused licensed candidates available. No duplicates substituted.":null})
+ const pool=variant===0?[...local,...fresh]:[...external.filter(p=>!known.has(p.source_url)),...local,...fresh]
+ const ids=new Set<string>()
+ const data=pool.filter(p=>!excluded.has(p.id)&&!ids.has(p.id)&&!!ids.add(p.id)).slice(0,8)
+ return NextResponse.json({data,notice:data.length<8?"Fewer than eight new candidates available. Previously displayed photographs are not repeated.":null})
 }
 export async function POST(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
@@ -25,7 +29,7 @@ export async function POST(req:NextRequest){
  if(remote){
   const pillar=f.get("pillar")
   if(typeof pillar!=="string"||!categories.includes(pillar as any)||typeof remote!=="string"||f.get("verified")!=="yes")return fail("Review the original and confirm visual and license compliance")
-  const p=await resolvePhoto(pillar,remote);if(!p)return fail("Photo no longer available",409)
+  const p=await resolvePhoto(pillar,remote,Math.max(0,Math.min(9999,Math.floor(Number(f.get("variant"))||0))));if(!p)return fail("Photo no longer available",409)
   const check=await a.request("article_photo_library?source_url=eq."+encodeURIComponent(p.source_url)+"&select=id,pillar,used_at")
   if(!check.ok)return fail("Unable to check photo history",502)
   const existing=(await check.json())[0]
