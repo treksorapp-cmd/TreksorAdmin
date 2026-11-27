@@ -1,5 +1,5 @@
 const seed:Record<string,[number,string][]>={"Body":[[16513600,"Anete Lusina"],[16513602,"Anete Lusina"],[35651163,"Shammah Njomo"],[4793233,"Anete Lusina"],[4451119,"Brett Jordan"],[5580060,"Pexels contributor"],[7187878,"Pexels contributor"],[7209145,"Pexels contributor"]],"Mind":[[6143811,"cottonbro studio"],[9032497,"Kevin Malik"],[8518730,"Artem Podrez"],[28426413,"night of the light"],[30696770,"Luca Photo"],[5017013,"ArtHouse Studio"],[8123014,"Faruk Tokluoğlu"],[8091232,"PNW Production"]],"Balance":[[11588930,"Tuğçe Açıkyürek"],[26646658,"Mete Kaan Özdilek"],[33659266,"Francesco Ungaro"],[7919366,"iam hogir"],[154246,"Pexels contributor"],[17241524,"Pexels contributor"],[5207993,"Pexels contributor"],[14014265,"Pexels contributor"]],"Purpose":[[13531519,"Melanie Brumble"],[3604898,"Maël BALLAND"],[26794811,"ANA TINCA"],[29546718,"Cedé Joey"],[29352717,"Pexels contributor"],[8747723,"Pexels contributor"],[10593075,"Pexels contributor"],[5033737,"Pexels contributor"]]}
-const queries:Record<string,string[]>={Body:["dark dumbbell gym","black kettlebell","barbell weights"],Mind:["dark open book","notebook pen desk","candle book"],Balance:["dark ocean waves","misty lake","rain window"],Purpose:["fog mountain trail","empty misty road","hiking boots"]}
+const queries:Record<string,string[]>={Body:["dark dumbbell gym","running shoes track","boxing gloves dark","bicycle detail","swimming pool lanes","sports recovery towel"],Mind:["dark open book","notebook pen desk","candle book","window shadows","minimal study desk","quiet library"],Balance:["misty forest","rain window","quiet architectural shadows","water reflection","empty swimming pool","dark mountain clouds"],Purpose:["fog mountain trail","empty misty road","hiking boots","concrete staircase","mountain ridge","forest pathway"]}
 export type EditorialPhoto={id:string;image_url:string;source_url:string;license_url:string;photographer:string;provider:string;remote:boolean}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const https=(s:unknown):s is string=>{try{return typeof s==="string"&&new URL(s).protocol==="https:"}catch{return false}}
@@ -13,20 +13,20 @@ function normalize(x:any):EditorialPhoto|null{
  if(x.width<900||x.height<500)return null
  return{id:"ov-"+x.id,image_url:"https://api.openverse.org/v1/images/"+x.id+"/thumb/",source_url:x.foreign_landing_url,license_url:x.license_url,photographer:x.creator,provider:x.source,remote:true}
 }
-export async function discover(pillar:string):Promise<EditorialPhoto[]>{
- const terms=queries[pillar]||[];const day=Math.floor(Date.now()/86400000)
+export async function discover(pillar:string,variant=0):Promise<EditorialPhoto[]>{
+ const all=queries[pillar]||[];const offset=(variant*3)%Math.max(1,all.length);const terms=[...all.slice(offset),...all.slice(0,offset)].slice(0,3);const day=Math.floor(Date.now()/86400000)
  const results=await Promise.allSettled(terms.map(async q=>{
- const params=new URLSearchParams({q,license:"cc0,pdm",category:"photograph",source:"stocksnap,flickr,wikimedia,rawpixel",page_size:"20",page:String(1+day%2),mature:"false"})
+ const params=new URLSearchParams({q,license:"cc0,pdm",category:"photograph",source:"stocksnap,flickr,wikimedia,rawpixel",page_size:"20",page:String(1+(day+Math.floor(variant/2))%5),mature:"false"})
  const r=await fetch("https://api.openverse.org/v1/images/?"+params,{signal:AbortSignal.timeout(6500),next:{revalidate:3600}})
  if(!r.ok)return [];return ((await r.json()).results||[]).map(normalize).filter(Boolean) as EditorialPhoto[]
  }))
  return results.flatMap(r=>r.status==="fulfilled"?r.value:[])
 }
-export async function resolvePhoto(pillar:string,id:string):Promise<EditorialPhoto|null>{
+export async function resolvePhoto(pillar:string,id:string,variant=0):Promise<EditorialPhoto|null>{
  const fixed=starter(pillar).find(p=>p.id===id);if(fixed)return fixed
  if(!id.startsWith("ov-")||!uuid.test(id.slice(3)))return null
  // Require membership in current pillar search, not arbitrary external URLs.
- return (await discover(pillar)).find(p=>p.id===id)||null
+ return (await discover(pillar,variant)).find(p=>p.id===id)||null
 }
 export async function downloadPhoto(p:EditorialPhoto):Promise<File>{
  // Only fixed Pexels CDN or Openverse thumbnail endpoint, never arbitrary user URLs.
