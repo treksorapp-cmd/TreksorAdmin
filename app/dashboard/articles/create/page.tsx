@@ -50,13 +50,13 @@ export default function CreateArticlePage() {
     if(!photoCategory)return
     const controller=new AbortController()
     setPhotoLoading(true)
-    fetch("/api/article-photo-library?"+new URLSearchParams({pillar:photoCategory,search:photoSearch,variant:String(variant.current[photoSearch||photoCategory]||0),exclude:(seen.current[photoSearch||photoCategory]||[]).slice(-160).join(",")}),{signal:controller.signal,cache:"no-store"})
+    fetch("/api/article-photo-library?"+new URLSearchParams({pillar:photoCategory,all:String(allImages),search:photoSearch,variant:String(variant.current[photoSearch||photoCategory]||0),exclude:(seen.current[photoSearch||photoCategory]||[]).slice(-160).join(",")}),{signal:controller.signal,cache:"no-store"})
       .then(async r=>{if(!r.ok)throw Error("Could not load suggestions");return r.json()})
       .then(d=>{if(!controller.signal.aborted){setPhotos(d.data||[]);setNotice(d.notice||"")}})
       .catch(()=>{if(!controller.signal.aborted)setPhotoError("Could not load suggestions. Try refreshing.")})
       .finally(()=>{if(!controller.signal.aborted)setPhotoLoading(false)})
     return()=>controller.abort()
-  },[photoCategory,photoSearch,revision])
+  },[photoCategory,photoSearch,allImages,revision])
 
   const addPhoto=async(e:React.FormEvent<HTMLFormElement>)=>{
     e.preventDefault()
