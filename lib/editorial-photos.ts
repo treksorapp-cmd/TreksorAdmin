@@ -33,10 +33,10 @@ export async function searchPhotos(term:string,variant=0):Promise<EditorialPhoto
  }catch{return []}
 }
 export async function resolvePhoto(pillar:string,id:string,variant=0,search=""):Promise<EditorialPhoto|null>{
- const fixed=starter(pillar).find(p=>p.id===id);if(fixed)return fixed
+ const fixed=Object.keys(seed).flatMap(p=>starter(p)).find(p=>p.id===id);if(fixed)return fixed
  if(!id.startsWith("ov-")||!uuid.test(id.slice(3)))return null
  // Require membership in current pillar search, not arbitrary external URLs.
- return (search ? await searchPhotos(search,variant) : await discover(pillar,variant)).find(p=>p.id===id)||null
+ return (search ? await searchPhotos(search,variant) : await Promise.all(Object.keys(seed).map(p=>discover(p,variant))).then(x=>x.flat())).find(p=>p.id===id)||null
 }
 export async function downloadPhoto(p:EditorialPhoto):Promise<File>{
  // Only fixed Pexels CDN or Openverse thumbnail endpoint, never arbitrary user URLs.
