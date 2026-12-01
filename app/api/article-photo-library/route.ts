@@ -1,26 +1,27 @@
 import {NextRequest,NextResponse} from "next/server"
 import {adminRequest} from "@/lib/supabase-admin"
 import {uploadImage,categories} from "@/lib/treksor-articles"
-import {starter,discover,resolvePhoto,downloadPhoto} from "@/lib/editorial-photos"
+import {starter,discover,searchPhotos,resolvePhoto,downloadPhoto} from "@/lib/editorial-photos"
 const fail=(error:string,status=400)=>NextResponse.json({error},{status})
 export async function GET(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
+ const search=(req.nextUrl.searchParams.get("search")||"").trim().slice(0,80)
  const pillar=req.nextUrl.searchParams.get("pillar")
  if(!categories.includes(pillar as any))return fail("Invalid pillar")
  const variant=Math.max(0,Math.min(9999,Math.floor(Number(req.nextUrl.searchParams.get("variant"))||0)))
  const excluded=new Set((req.nextUrl.searchParams.get("exclude")||"").split(",").slice(0,160))
- const [r,h,external]=await Promise.all([a.request("article_photo_library?select=*&order=created_at.desc"),a.request("article_image_candidates?select=source_url"),discover(pillar!,variant)])
+ const [r,h,external]=await Promise.all([a.request("article_photo_library?select=*&order=created_at.desc"),a.request("article_image_candidates?select=source_url"),search?searchPhotos(search,variant):discover(pillar!,variant)])
  if(!r.ok||!h.ok)return fail("Unable to load photo history",502)
  const rows=await r.json(),history=await h.json()
  const known=new Set([...rows,...history].map((p:any)=>p.source_url))
- const local=rows.filter((p:any)=>p.pillar===pillar&&!p.used_at).map((p:any)=>({...p,image_url:a.url+"/storage/v1/object/public/article-images/"+encodeURIComponent(p.image_path),remote:false}))
- const day=Math.floor(Date.now()/86400000),base=starter(pillar!),rotated=[...base.slice(day%base.length),...base.slice(0,day%base.length)]
+ const local=rows.filter((p:any)=>(search?true:p.pillar===pillar)&&!p.used_at).map((p:any)=>({...p,image_url:a.url+"/storage/v1/object/public/article-images/"+encodeURIComponent(p.image_path),remote:false}))
+ const day=Math.floor(Date.now()/86400000),base=search?[]:starter(pillar!),rotated=base.length?[...base.slice(day%base.length),...base.slice(0,day%base.length)]:[]
  const seen=new Set<string>()
  const fresh=[...rotated,...external].filter(p=>!known.has(p.source_url)&&!seen.has(p.source_url)&&!!seen.add(p.source_url))
- const pool=variant===0?[...local,...fresh]:[...external.filter(p=>!known.has(p.source_url)),...local,...fresh]
+ const pool=search?[...local.filter((p:any)=>(p.photographer||"").toLowerCase().includes(search.toLowerCase())),...fresh]:variant===0?[...local,...fresh]:[...external.filter(p=>!known.has(p.source_url)),...local,...fresh]
  const ids=new Set<string>()
- const data=pool.filter(p=>!excluded.has(p.id)&&!ids.has(p.id)&&!!ids.add(p.id)).slice(0,8)
- return NextResponse.json({data,notice:data.length<8?"Fewer than eight new candidates available. Previously displayed photographs are not repeated.":null})
+ const data=pool.filter(p=>!excluded.has(p.id)&&!ids.has(p.id)&&!!ids.add(p.id)).slice(0,search?12:8)
+ return NextResponse.json({data,notice:search?(data.length?null:"No matching licensed photographs found. Try another keyword."):data.length<8?"Fewer than eight new candidates available. Previously displayed photographs are not repeated.":null})
 }
 export async function POST(req:NextRequest){
  const a=await adminRequest("");if(!a)return fail("Unauthorized",401)
@@ -29,11 +30,11 @@ export async function POST(req:NextRequest){
  if(remote){
   const pillar=f.get("pillar")
   if(typeof pillar!=="string"||!categories.includes(pillar as any)||typeof remote!=="string"||f.get("verified")!=="yes")return fail("Review the original and confirm visual and license compliance")
-  const p=await resolvePhoto(pillar,remote,Math.max(0,Math.min(9999,Math.floor(Number(f.get("variant"))||0))));if(!p)return fail("Photo no longer available",409)
+  const p=await resolvePhoto(pillar,remote,Math.max(0,Math.min(9999,Math.floor(Number(f.get("variant"))||0))),(String(f.get("search")||"")).trim().slice(0,80));if(!p)return fail("Photo no longer available",409)
   const check=await a.request("article_photo_library?source_url=eq."+encodeURIComponent(p.source_url)+"&select=id,pillar,used_at")
   if(!check.ok)return fail("Unable to check photo history",502)
   const existing=(await check.json())[0]
-  if(existing)return existing.pillar===pillar&&!existing.used_at?NextResponse.json({id:existing.id}):fail("Photo already used",409)
+  if(existing)return !existing.used_at?NextResponse.json({id:existing.id}):fail("Photo already used",409)
   const history=await a.request("article_image_candidates?source_url=eq."+encodeURIComponent(p.source_url)+"&select=id")
   if(!history.ok||(await history.json()).length)return fail("Photo already in review history",409)
   let file:File;try{file=await downloadPhoto(p)}catch{return fail("Original photograph unavailable; select another",502)}
