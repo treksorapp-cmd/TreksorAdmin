@@ -22,11 +22,21 @@ export async function discover(pillar:string,variant=0):Promise<EditorialPhoto[]
  }))
  return results.flatMap(r=>r.status==="fulfilled"?r.value:[])
 }
-export async function resolvePhoto(pillar:string,id:string,variant=0):Promise<EditorialPhoto|null>{
+export async function searchPhotos(term:string,variant=0):Promise<EditorialPhoto[]>{
+ const q=term.trim().slice(0,80)
+ if(q.length<2)return []
+ const params=new URLSearchParams({q,license:"cc0,pdm",category:"photograph",source:"stocksnap,flickr,wikimedia,rawpixel",page_size:"40",page:String(1+Math.max(0,Math.floor(variant))),mature:"false"})
+ try{
+  const r=await fetch("https://api.openverse.org/v1/images/?"+params,{signal:AbortSignal.timeout(8500),cache:"no-store"})
+  if(!r.ok)return []
+  return ((await r.json()).results||[]).map(normalize).filter(Boolean) as EditorialPhoto[]
+ }catch{return []}
+}
+export async function resolvePhoto(pillar:string,id:string,variant=0,search=""):Promise<EditorialPhoto|null>{
  const fixed=starter(pillar).find(p=>p.id===id);if(fixed)return fixed
  if(!id.startsWith("ov-")||!uuid.test(id.slice(3)))return null
  // Require membership in current pillar search, not arbitrary external URLs.
- return (await discover(pillar,variant)).find(p=>p.id===id)||null
+ return (search ? await searchPhotos(search,variant) : await discover(pillar,variant)).find(p=>p.id===id)||null
 }
 export async function downloadPhoto(p:EditorialPhoto):Promise<File>{
  // Only fixed Pexels CDN or Openverse thumbnail endpoint, never arbitrary user URLs.
