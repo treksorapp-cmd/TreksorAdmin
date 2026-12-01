@@ -21,6 +21,10 @@ export default function CreateArticlePage() {
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [category, setCategory] = useState("Body")
+  const [photoCategory,setPhotoCategory]=useState("Body")
+  const [searchInput,setSearchInput]=useState("")
+  const [photoSearch,setPhotoSearch]=useState("")
+  const [allImages,setAllImages]=useState(false)
   const [body, setBody] = useState("")
   const [photos,setPhotos]=useState<Photo[]>([])
   const [photo,setPhoto]=useState("")
@@ -43,21 +47,21 @@ export default function CreateArticlePage() {
 
   useEffect(()=>{
     setPhoto("");setVerified(false);setPhotos([]);setPhotoError("");setNotice("")
-    if(!category)return
+    if(!photoCategory)return
     const controller=new AbortController()
     setPhotoLoading(true)
-    fetch("/api/article-photo-library?"+new URLSearchParams({pillar:category,variant:String(variant.current[category]||0),exclude:(seen.current[category]||[]).slice(-160).join(",")}),{signal:controller.signal,cache:"no-store"})
+    fetch("/api/article-photo-library?"+new URLSearchParams({pillar:photoCategory,search:photoSearch,variant:String(variant.current[photoSearch||photoCategory]||0),exclude:(seen.current[photoSearch||photoCategory]||[]).slice(-160).join(",")}),{signal:controller.signal,cache:"no-store"})
       .then(async r=>{if(!r.ok)throw Error("Could not load suggestions");return r.json()})
       .then(d=>{if(!controller.signal.aborted){setPhotos(d.data||[]);setNotice(d.notice||"")}})
       .catch(()=>{if(!controller.signal.aborted)setPhotoError("Could not load suggestions. Try refreshing.")})
       .finally(()=>{if(!controller.signal.aborted)setPhotoLoading(false)})
     return()=>controller.abort()
-  },[category,revision])
+  },[photoCategory,photoSearch,revision])
 
   const addPhoto=async(e:React.FormEvent<HTMLFormElement>)=>{
     e.preventDefault()
     setAdding(true);setPhotoError("")
-    const f=new FormData(e.currentTarget);f.set("pillar",category)
+    const f=new FormData(e.currentTarget);f.set("pillar",photoCategory)
     try{
       const r=await fetch("/api/article-photo-library",{method:"POST",body:f})
       if(!r.ok)throw Error((await r.json()).error||"Upload failed")
@@ -94,7 +98,7 @@ export default function CreateArticlePage() {
         let id=photo
         if(selected.remote){
           if(!verified)throw Error("Confirm the original photo is real, faceless and licensed before saving")
-          const f=new FormData();f.set("remote_id",photo);f.set("pillar",category);f.set("verified","yes");f.set("variant",String(variant.current[category]||0))
+          const f=new FormData();f.set("remote_id",photo);f.set("pillar",photoCategory);f.set("search",photoSearch);f.set("verified","yes");f.set("variant",String(variant.current[photoSearch||photoCategory]||0))
           const imported=await fetch("/api/article-photo-library",{method:"POST",body:f})
           const d=await imported.json()
           if(!imported.ok)throw Error(d.error||"Photo import failed")
@@ -158,12 +162,14 @@ export default function CreateArticlePage() {
           <p className="text-sm text-muted-foreground">Pexels + Openverse · Faceless editorial photography · Free commercial licenses · Review original before use</p>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap gap-2">{categories.map(p=><Button key={p} type="button" variant={category===p?"default":"outline"} onClick={()=>setCategory(p)}>{p}</Button>)}</div>
-          {photoLoading&&category&&<p>Loading photographs…</p>}
+          <p className="text-xs text-muted-foreground">Photo filters are independent from the article category below.</p>
+          <div className="flex flex-wrap gap-2"><Button type="button" variant={allImages?"default":"outline"} onClick={()=>{setAllImages(true);setPhotoSearch("");setSearchInput("");setRevision(v=>v+1)}}>All Images</Button>{categories.map(p=><Button key={p} type="button" variant={!allImages&&photoCategory===p&&!photoSearch?"default":"outline"} onClick={()=>{setPhotoCategory(p);setPhotoSearch("");setSearchInput("");setAllImages(false)}}>{p}</Button>)}</div>
+          <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();setPhotoSearch(searchInput.trim());setAllImages(false);setRevision(v=>v+1)}}><Input aria-label="Search images" className="min-w-[180px] flex-1" placeholder="Search images — hydration, recovery, mountains…" value={searchInput} onChange={e=>setSearchInput(e.target.value)} /><Button type="submit" disabled={photoLoading||searchInput.trim().length<2}>Search Images</Button>{photoSearch&&<Button type="button" variant="outline" onClick={()=>{setPhotoSearch("");setSearchInput("")}}>Clear</Button>}</form>
+          {photoLoading&&photoCategory&&<p>Loading photographs…</p>}
           {photoError&&<p role="alert">{photoError}</p>}
-          {category&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No unused photographs available for {category}. Refresh to retry.</p>}
+          {photoCategory&&!photoLoading&&!photos.length&&!photoError&&<p className="text-muted-foreground">No photographs available. Try a different search or refresh.</p>}
           {notice&&<p className="text-sm text-muted-foreground">{notice}</p>}
-          <Button type="button" variant="outline" onClick={()=>{seen.current[category]=[...new Set([...(seen.current[category]||[]),...photos.map(p=>p.id)])];variant.current[category]=(variant.current[category]||0)+1;setRevision(v=>v+1)}} disabled={photoLoading||isLoading}>{photoLoading?"Searching…":"Refresh · New variations"}</Button>
+          <Button type="button" variant="outline" onClick={()=>{seen.current[photoSearch||photoCategory]=[...new Set([...(seen.current[photoSearch||photoCategory]||[]),...photos.map(p=>p.id)])];variant.current[photoSearch||photoCategory]=(variant.current[photoSearch||photoCategory]||0)+1;setRevision(v=>v+1)}} disabled={photoLoading||isLoading}>{photoLoading?"Searching…":"Refresh · New variations"}</Button>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {photos.map(p=><div key={p.id} className={"overflow-hidden rounded-lg border "+(photo===p.id?"border-[#D7B877] ring-2 ring-[#D7B877]":"border-white/10")}>
               <button type="button" className="block w-full text-left" aria-pressed={photo===p.id} onClick={()=>{setPhoto(p.id);setImage(null);setVerified(false)}}>
@@ -174,7 +180,7 @@ export default function CreateArticlePage() {
             </div>)}
           </div>
           {photos.find(p=>p.id===photo)?.remote&&<label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>I reviewed the original: real photograph, no visible face or logos, dark editorial style, commercial use permitted.</label>}
-          {category&&<details><summary className="cursor-pointer text-sm text-[#D7B877]">Add a verified photograph to {category}</summary>
+          {photoCategory&&<details><summary className="cursor-pointer text-sm text-[#D7B877]">Add a verified photograph to {photoCategory}</summary>
           <form onSubmit={addPhoto} className="mt-3 grid gap-3">
             <Input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-label="Photograph"/>
             <Input name="source_url" type="url" placeholder="Original source URL" required/>
@@ -215,7 +221,7 @@ export default function CreateArticlePage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="category">Category</Label>
+              <Label htmlFor="category">Article category</Label>
               <Select value={category} onValueChange={setCategory} required>
                 <SelectTrigger>
                   <SelectValue placeholder="Select a category" />
