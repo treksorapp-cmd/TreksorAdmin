@@ -41,9 +41,10 @@ export default function CreatePowerThoughtPage() {
         })
         router.push("/dashboard/power-thoughts")
       } else {
+        const detail = await response.json().catch(() => null)
         toast({
-          title: "Error",
-          description: "Failed to create power thought",
+          title: response.status === 409 ? "Publication date already used" : "Unable to publish",
+          description: typeof detail?.error === "string" ? detail.error : "Failed to create power thought",
           variant: "destructive",
         })
       }
